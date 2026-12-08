@@ -46,18 +46,99 @@ const wrapNativeViewManagerFunction = <T,>(
   }
 };
 
+type NativeViewProps = {
+  player: ReturnType<VideoPlayer['__getNativePlayer']>;
+  controls: boolean;
+  pictureInPicture: boolean;
+  autoEnterPictureInPicture: boolean;
+  resizeMode: NonNullable<VideoViewProps['resizeMode']>;
+  keepScreenAwake: boolean;
+  surfaceType: NonNullable<VideoViewProps['surfaceType']>;
+  controlsStyles: ReturnType<typeof resolveControlsStyles>;
+  fullscreenOrientation: NonNullable<VideoViewProps['fullscreenOrientation']>;
+  fullscreenAutorotate: boolean;
+  subtitleStyle: ReturnType<typeof resolveSubtitleStyle>;
+};
+
+const resolveNativeViewProps = (props: VideoViewProps): NativeViewProps => ({
+  player: (props.player as VideoPlayer).__getNativePlayer(),
+  controls: props.controls ?? false,
+  pictureInPicture: props.pictureInPicture ?? false,
+  autoEnterPictureInPicture: props.autoEnterPictureInPicture ?? false,
+  resizeMode: props.resizeMode ?? 'none',
+  keepScreenAwake: props.keepScreenAwake ?? true,
+  surfaceType: props.surfaceType ?? 'surface',
+  controlsStyles: resolveControlsStyles(props.controlsStyles),
+  fullscreenOrientation: props.fullscreenOrientation ?? 'all',
+  fullscreenAutorotate: props.fullscreenAutorotate ?? true,
+  subtitleStyle: resolveSubtitleStyle(props.subtitleStyle),
+});
+
+const sameValues = (a: object, b: object) => {
+  const aKeys = Object.keys(a);
+  if (aKeys.length !== Object.keys(b).length) {
+    return false;
+  }
+  return aKeys.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(b, key) &&
+      (a as Record<string, unknown>)[key] ===
+        (b as Record<string, unknown>)[key]
+  );
+};
+
+// One snapshot per native view, holding only the values that last reached it. It lets an
+// unrelated redraw skip every bridge assignment whose value did not change.
+const sentProps = new WeakMap<VideoViewViewManager, NativeViewProps>();
+
 const updateProps = (manager: VideoViewViewManager, props: VideoViewProps) => {
-  manager.player = (props.player as VideoPlayer).__getNativePlayer();
-  manager.controls = props.controls ?? false;
-  manager.pictureInPicture = props.pictureInPicture ?? false;
-  manager.autoEnterPictureInPicture = props.autoEnterPictureInPicture ?? false;
-  manager.resizeMode = props.resizeMode ?? 'none';
-  manager.keepScreenAwake = props.keepScreenAwake ?? true;
-  manager.surfaceType = props.surfaceType ?? 'surface';
-  manager.controlsStyles = resolveControlsStyles(props.controlsStyles);
-  manager.fullscreenOrientation = props.fullscreenOrientation ?? 'all';
-  manager.fullscreenAutorotate = props.fullscreenAutorotate ?? true;
-  manager.subtitleStyle = resolveSubtitleStyle(props.subtitleStyle);
+  const next = resolveNativeViewProps(props);
+  const previous = sentProps.get(manager);
+
+  if (!previous || previous.player !== next.player) {
+    manager.player = next.player;
+  }
+  if (!previous || previous.controls !== next.controls) {
+    manager.controls = next.controls;
+  }
+  if (!previous || previous.pictureInPicture !== next.pictureInPicture) {
+    manager.pictureInPicture = next.pictureInPicture;
+  }
+  if (
+    !previous ||
+    previous.autoEnterPictureInPicture !== next.autoEnterPictureInPicture
+  ) {
+    manager.autoEnterPictureInPicture = next.autoEnterPictureInPicture;
+  }
+  if (!previous || previous.resizeMode !== next.resizeMode) {
+    manager.resizeMode = next.resizeMode;
+  }
+  if (!previous || previous.keepScreenAwake !== next.keepScreenAwake) {
+    manager.keepScreenAwake = next.keepScreenAwake;
+  }
+  if (!previous || previous.surfaceType !== next.surfaceType) {
+    manager.surfaceType = next.surfaceType;
+  }
+  if (!previous || !sameValues(previous.controlsStyles, next.controlsStyles)) {
+    manager.controlsStyles = next.controlsStyles;
+  }
+  if (
+    !previous ||
+    previous.fullscreenOrientation !== next.fullscreenOrientation
+  ) {
+    manager.fullscreenOrientation = next.fullscreenOrientation;
+  }
+  if (
+    !previous ||
+    previous.fullscreenAutorotate !== next.fullscreenAutorotate
+  ) {
+    manager.fullscreenAutorotate = next.fullscreenAutorotate;
+  }
+  if (!previous || !sameValues(previous.subtitleStyle, next.subtitleStyle)) {
+    manager.subtitleStyle = next.subtitleStyle;
+  }
+
+  sentProps.set(manager, next);
 };
 
 // Android reports "ready to display" once per source, whichever view draws the first
@@ -240,6 +321,7 @@ const VideoView = React.forwardRef<VideoViewRef, VideoViewProps>(
     React.useEffect(() => {
       return () => {
         if (nitroViewManager.current) {
+          sentProps.delete(nitroViewManager.current);
           nitroViewManager.current.clearAllListeners();
           setManagerGeneration(0);
         }

@@ -95,7 +95,7 @@ test('a changed prop reaches the same view manager, and removing it restores the
   expect(sent()).toEqual(DEFAULT_CONTROLS_STYLES);
 });
 
-test('an unrelated re-render sends equal values again (native drops the repeat)', () => {
+test('an unrelated re-render does not send equal values again', () => {
   const controlsStyles = { hideFullscreen: true };
   const r = mount({ controlsStyles, controls: false });
   const before = sent();
@@ -103,8 +103,8 @@ test('an unrelated re-render sends equal values again (native drops the repeat)'
   act(() => {
     r.update(view({ controlsStyles, controls: true }));
   });
-  // The object is rebuilt on every update, so equality by value is what native can rely on.
-  expect(sent()).toEqual(before);
+  // The style did not change, so the resolved object that native already has stays assigned.
+  expect(sent()).toBe(before);
   expect(manager().controls).toBe(true);
 });
 
