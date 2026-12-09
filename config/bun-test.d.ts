@@ -24,11 +24,14 @@ declare module 'bun:test' {
     toHaveLength(expected: number): void;
     toMatch(expected: string | RegExp): void;
     toContain(expected: unknown): void;
+    toContainEqual(expected: unknown): void;
     toBeNull(): void;
     toBeDefined(): void;
     toBeUndefined(): void;
     toBeGreaterThan(expected: number): void;
     toBeLessThan(expected: number): void;
+    toBeLessThanOrEqual(expected: number): void;
+    toBeGreaterThanOrEqual(expected: number): void;
     toThrow(
       expected?:
         | string

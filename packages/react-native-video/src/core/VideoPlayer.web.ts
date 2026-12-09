@@ -25,6 +25,7 @@ import {
   clampVolume,
   progressIntervalFor,
 } from './utils/numericInput';
+import { readDurationState } from './utils/watchProgress';
 import type { VideoStore } from './web/VideoStore';
 import { unparkVideo } from './web/parkVideo';
 import { elementSessionStore } from './web/elementSessionStore';
@@ -126,6 +127,11 @@ class VideoPlayer extends VideoPlayerEvents implements WebVideoPlayer {
   private _store: VideoStore | null = null;
   // Set by __holdPlay(): play() waits, and `wanted` is whether it was called.
   private _heldPlay: { wanted: boolean } | undefined;
+  // A seek handed over before the media metadata (and therefore the seekable
+  // range) is known is held here and applied once the timeline is ready. Repeated
+  // early seeks overwrite it, so only the last one survives.
+  private _pendingSeek: number | null = null;
+  private _pendingSeekFlush: ((event: Event) => void) | null = null;
 
   /**
    * Creates a detached <video> element that works immediately.
@@ -207,6 +213,7 @@ class VideoPlayer extends VideoPlayerEvents implements WebVideoPlayer {
   __destroy() {
     if (this._released) return;
     this._released = true;
+    this.cancelPendingSeek();
     this.mediaSession?.disable();
     this.mediaSession = null;
     // The listeners go first: the app hears nothing of the stop, as on iOS and Android.
@@ -417,8 +424,70 @@ class VideoPlayer extends VideoPlayerEvents implements WebVideoPlayer {
 
   seekTo(time: number): void {
     if (!acceptSeekTime('seekTo', time)) return;
+
+    // Before HAVE_METADATA the element has no usable range: writing currentTime
+    // then is the lost "resume at 42 minutes" handoff. Hold the latest request
+    // and flush it when the duration is known.
+    if (this._media.video.readyState < 1) {
+      this.holdPendingSeek(time);
+      return;
+    }
+
+    // A direct seek once ready supersedes any request that was still queued.
+    this.cancelPendingSeek();
     const target = clampSeekTime(time, this._media.duration);
     if (target !== null) this._media.seek(target);
+  }
+
+  /**
+   * Stores the latest pre-ready seek and arms the one-shot metadata flush.
+   * Repeated calls collapse to the newest position ("before ready, only the last
+   * drag counts").
+   */
+  private holdPendingSeek(time: number): void {
+    this._pendingSeek = time;
+    if (this._pendingSeekFlush !== null) return;
+
+    const video = this._media.video;
+    const flush = (event: Event) => {
+      // `durationchange` can fire while readyState is still HAVE_NOTHING.
+      if (event.type === 'durationchange' && video.readyState < 1) return;
+
+      const state = readDurationState(video.duration);
+      // Wait until the duration is known so an over-long resume can be clamped
+      // to the end instead of being applied against an unknown range.
+      if (state.kind === 'unknown') return;
+
+      this.disarmPendingSeekFlush();
+      const pending = this._pendingSeek;
+      this._pendingSeek = null;
+
+      if (pending === null || this._released) return;
+      // A live stream has no fixed VOD timeline: do not move to a saved spot.
+      if (state.kind === 'live') return;
+
+      const target = clampSeekTime(pending, state.duration);
+      if (target !== null) this._media.seek(target);
+    };
+
+    this._pendingSeekFlush = flush;
+    video.addEventListener('durationchange', flush, true);
+    video.addEventListener('loadedmetadata', flush, true);
+  }
+
+  private disarmPendingSeekFlush(): void {
+    const flush = this._pendingSeekFlush;
+    if (flush === null) return;
+    const video = this._media.video;
+    video.removeEventListener('durationchange', flush, true);
+    video.removeEventListener('loadedmetadata', flush, true);
+    this._pendingSeekFlush = null;
+  }
+
+  /** Drops a held seek and its listeners (source switch, release, newer seek). */
+  private cancelPendingSeek(): void {
+    this._pendingSeek = null;
+    this.disarmPendingSeekFlush();
   }
 
   seekBy(time: number): void {
@@ -436,6 +505,8 @@ class VideoPlayer extends VideoPlayerEvents implements WebVideoPlayer {
       | null
   ): Promise<void> {
     if (this._released) return;
+    // A seek held for the previous source must never land on the new episode.
+    this.cancelPendingSeek();
     const video = this._media.video;
 
     if (!source) {

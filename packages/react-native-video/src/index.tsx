@@ -41,6 +41,23 @@ export type {
 } from './core/video-view/VideoViewProps';
 export { setAudioSessionManagementDisabled } from './core/utils/playerFactory';
 export {
+  MemoryWatchProgressLedger,
+  ResumeController,
+  createResumeController,
+  readDurationState,
+  resolveResumeTarget,
+} from './core/utils/watchProgress';
+export type {
+  DurationState,
+  ProgressLedger,
+  ResumeChange,
+  ResumeControllerOptions,
+  ResumeOutcome,
+  ResumePhase,
+  SeekablePlayer,
+  Seconds,
+} from './core/utils/watchProgress';
+export {
   clearVideoCacheAsync,
   getVideoCacheSizeAsync,
   removeFromVideoCacheAsync,
